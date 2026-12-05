@@ -162,6 +162,7 @@ async function registrarVenta({ clienta_id, turno_id, items, descuento, pagos, f
       if (e.vencido) throw new Error(`El pack "${p.nombre}" venció el ${dmy(p.vence)}`);
       if (pedidas > e.quedan) throw new Error(`Al pack "${p.nombre}" le ${e.quedan === 1 ? 'queda 1 sesión' : `quedan ${e.quedan} sesiones`}`);
       l.servicio_id = p.servicio_id; l.nombre = `${DB.get('servicios', p.servicio_id)?.nombre || p.nombre} (sesión ${e.usadas + 1} de ${p.sesiones})`;
+      l.nro_pack = e.usadas + 1;
     }
   }
   const bruto = r2(lineas.reduce((s, l) => s + l.subtotal, 0));
@@ -175,18 +176,44 @@ async function registrarVenta({ clienta_id, turno_id, items, descuento, pagos, f
     const p = await DB.guardar('packs', { clienta_id: c.id, paquete_id: pn.pl.id, servicio_id: pn.pl.servicio_id, nombre: pn.pl.nombre, sesiones: pn.pl.sesiones, precio: pn.l.precio,
       fecha: f.slice(0, 10), vence: pn.pl.vigencia_dias ? sumarDias(f.slice(0, 10), pn.pl.vigencia_dias) : '', venta_id: v.id, estado: 'ACTIVO' });
     pn.l.pack_id = p.id;
-    for (const l of lineas) if (l.tipo === 'SESION_PACK' && l.pack_ref === pn.ref) { l.pack_id = p.id; l.nombre = `${DB.get('servicios', p.servicio_id)?.nombre || p.nombre} (sesión 1 de ${p.sesiones})`; }
+    for (const l of lineas) if (l.tipo === 'SESION_PACK' && l.pack_ref === pn.ref) { l.pack_id = p.id; l.nombre = `${DB.get('servicios', p.servicio_id)?.nombre || p.nombre} (sesión 1 de ${p.sesiones})`; l.nro_pack = 1; }
   }
-  for (const l of lineas) delete l.pack_ref;
+  const sesPack = lineas.find(l => l.tipo === 'SESION_PACK');      // (04/12) la sesión del combo queda anotada sola en Estética, con su número
+  const nroPack = sesPack ? sesPack.nro_pack : 0;
+  for (const l of lineas) { delete l.pack_ref; delete l.nro_pack; }
   await DB.guardar('ventas', v);
   await moverSaldo(c, total - pagado);
   c.ultima_visita = f.slice(0, 10); await DB.guardar('clientas', c);
   if (t) { t.estado_antes = t.estado; t.estado = 'ATENDIDO'; t.venta_id = v.id; await DB.guardar('turnos', t); }
-  if (sesion && (sesion.zona || sesion.detalle || sesion.nota || (sesion.zonas || []).length)) await guardarSesion({ clienta_id: c.id, fecha: f.slice(0, 10), turno_id: t ? t.id : null, venta_id: v.id,
+  const hayNotas = sesion && (sesion.zona || sesion.detalle || sesion.nota || (sesion.zonas || []).length);
+  if (sesPack && !(sesion && (sesion.zonas || []).length)) {         // sesión de combo (estética): servicio sin "(sesión N de M)" y Nº = el del combo
+    await guardarSesion(Object.assign({ clienta_id: c.id, fecha: f.slice(0, 10), turno_id: t ? t.id : null, venta_id: v.id }, sesion || {},
+      { servicio: DB.get('servicios', sesPack.servicio_id)?.nombre || sesPack.nombre, nro: nroPack }));
+  } else if (hayNotas) await guardarSesion({ clienta_id: c.id, fecha: f.slice(0, 10), turno_id: t ? t.id : null, venta_id: v.id,
     servicio: lineas.filter(l => l.tipo !== 'PACK' && l.tipo !== 'OTRO').map(l => l.nombre).join(', '), ...sesion });
   await DB.anotar('Cobro', `${c.nombre} · ${lineas.map(l => l.nombre).join(', ')} · ${money2(total)}${total - pagado > 0.009 ? ' · queda debiendo ' + money2(total - pagado) : ''}`);
   return v;
 }
+/* (04/12) "Atendida" con combo: descuenta la sesión del pack SIN cobrar (la plata se anota aparte con "Pago") */
+async function atenderConPack(turno_id, nota) {
+  const t = DB.get('turnos', turno_id); if (!t) throw new Error('Ese turno no existe');
+  const c = DB.get('clientas', t.clienta_id); if (!c) throw new Error('Clienta borrada');
+  const pk = packParaServicio(c.id, t.servicio_id); if (!pk) throw new Error('No tiene un pack activo para ' + t.servicio);
+  const v = await registrarVenta({ clienta_id: c.id, turno_id: t.id, items: [{ tipo: 'SESION_PACK', pack_id: pk.id, servicio_id: t.servicio_id, cant: 1 }], pagos: [], fecha: t.fecha,
+    sesion: { nota: (nota || '').trim() } });
+  return { venta: v, pack: pk, estado: estadoPack(pk), clienta: DB.get('clientas', c.id) };
+}
+/* (04/12) vencimiento de un pack ya vendido (vacío = no vence) */
+async function cambiarVencePack(id, vence) {
+  DB.verificarEscritura();
+  const p = DB.get('packs', id); if (!p) throw new Error('Ese pack no existe');
+  if (vence && !/^\d{4}-\d{2}-\d{2}$/.test(vence)) throw new Error('Fecha inválida');
+  const antes = p.vence || ''; p.vence = vence || ''; await DB.guardar('packs', p);
+  await DB.anotar('Pack: vencimiento', `${nomClienta(p.clienta_id)} · ${p.nombre}: ${antes ? dmy(antes) : 'sin vencimiento'} → ${p.vence ? dmy(p.vence) : 'sin vencimiento'}`);
+  return p;
+}
+/* un pack de la clienta para ese servicio que venció pero todavía tiene sesiones */
+const packVencidoPara = (cid, sid) => packsDe(cid).filter(p => p.servicio_id === sid && estadoPack(p).vencido && estadoPack(p).quedan > 0)[0] || null;
 async function anularVenta(id, motivo) {
   DB.verificarEscritura();
   const v = DB.get('ventas', id); if (!v || v.estado !== 'ACTIVO') throw new Error('Ese cobro no existe o ya estaba anulado');
@@ -228,6 +255,23 @@ async function anularCobranza(id, motivo) {
 }
 
 /* ---------------------------------------------------------------- sesiones (lo que se hizo) y fotos */
+/* Estética (todo lo que no es depilación): número de sesión por ZONA (Celulitis lleva 4, Abdomen lleva 2).
+   Si la sesión no tiene zona, se cuenta por tratamiento. Las sesiones viejas sin número se numeran por orden de fecha. */
+const esSesionEstetica = s => !zonasSesion(s).length && !esDepi(s.servicio);
+const claveEstetica = s => normal(s.zona || s.servicio || '');
+function numerosEstetica(cid) {
+  const ult = {}, out = {};
+  DB.donde('sesiones', s => s.clienta_id === cid && esSesionEstetica(s) && claveEstetica(s))
+    .sort((a, b) => a.fecha.localeCompare(b.fecha) || a.id - b.id)
+    .forEach(s => { const k = claveEstetica(s), n = +s.nro > 0 ? +s.nro : (ult[k] || 0) + 1; out[s.id] = n; ult[k] = Math.max(ult[k] || 0, n); });
+  return out;
+}
+function siguienteNroEstetica(cid, zona, servicio, sinId) {
+  const k = normal(zona || servicio || ''); if (!k) return '';
+  const nums = numerosEstetica(cid); let max = 0;
+  for (const s of DB.donde('sesiones', s => s.clienta_id === cid && s.id !== sinId && esSesionEstetica(s) && claveEstetica(s) === k)) max = Math.max(max, nums[s.id] || 0);
+  return max + 1;
+}
 async function guardarSesion(d) {
   DB.verificarEscritura();
   if (!DB.get('clientas', d.clienta_id)) throw new Error('Elegí la clienta');
@@ -239,6 +283,11 @@ async function guardarSesion(d) {
     s.zparam = {}; for (const z of s.zonas) if (d.zparam && String(d.zparam[z] || '').trim()) s.zparam[z] = String(d.zparam[z]).trim();
     if (!s.zonas.length && !esDepi(s.servicio)) { delete s.zonas; delete s.zparam; }
   }
+  if (esSesionEstetica(s) && claveEstetica(s)) {          // número de sesión (estética)
+    const n = parseInt(d.nro, 10);
+    if (n > 0) s.nro = n;
+    else if (!s.id || !(+s.nro > 0)) s.nro = siguienteNroEstetica(s.clienta_id, s.zona, s.servicio, s.id);
+  } else delete s.nro;
   if (Array.isArray(s.zonas) && s.zonas.length && s.fecha > hoy()) throw new Error('La fecha de la sesión no puede ser futura');
   if (!s.servicio && !s.zona && !s.detalle && !s.nota && !(s.zonas || []).length) throw new Error('Escribí algo de la sesión');
   return DB.guardar('sesiones', s);

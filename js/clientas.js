@@ -83,7 +83,8 @@ PANTALLAS.ficha = async (main, { id }) => {
   const salud = c.salud || {}, marcas = [...(salud.marcados || []), salud.alergias ? 'Alergias: ' + salud.alergias : '', salud.medicacion ? 'Medicación: ' + salud.medicacion : ''].filter(Boolean);
   const ed = edad(c.nacimiento);
   const dep = depiClienta(c.id);
-  const tabs = [['resumen', 'Resumen'], ['depi', `Depilación${dep.zonas.length ? ` (${dep.total})` : ''}`], ['salud', 'Salud'], ['sesiones', `Sesiones (${sesiones.length})`], ['fotos', `Fotos (${fotos.length})`], ['cuenta', 'Pagos']];
+  const est = sesiones.filter(s => !zonasSesion(s).length), nroEst = numerosEstetica(c.id);     // lo de depilación va en su pestaña
+  const tabs = [['resumen', 'Resumen'], ['depi', `Depilación${dep.zonas.length ? ` (${dep.total})` : ''}`], ['salud', 'Salud'], ['sesiones', `Estética (${est.length})`], ['fotos', `Fotos (${fotos.length})`], ['cuenta', 'Pagos']];
   main.innerHTML = `<div class="card"><div class="ficha-cab"><div class="av g">${esc(iniciales(c.nombre))}</div><div class="tx"><h2>${esc(c.nombre)}</h2>
       <div class="muted chico">${c.telefono ? esc(c.telefono) : 'Sin teléfono'}${ed !== null ? ` · ${ed} años${cumpleEsteMes(c) ? ' · 🎂 ' + dm(c.nacimiento) : ''}` : ''}${c.instagram ? ' · ' + esc(c.instagram) : ''}</div>
       <div class="muted chico">${c.ultima_visita ? 'Última vez: ' + dmy(c.ultima_visita) : 'Todavía no vino'}${c.activo === false ? ' · <b class="mal">Dada de baja</b>' : ''}</div></div>
@@ -104,7 +105,8 @@ PANTALLAS.ficha = async (main, { id }) => {
         <div class="card"><h2>${ico('pack')} Packs<span class="sp"></span><button class="btn chico acento" id="fPack">${ico('plus')} Vender pack</button></h2>${packs.map(p => { const e = estadoPack(p);
           return `<div style="padding:8px 0;border-bottom:1px solid var(--borde);${p.estado !== 'ACTIVO' ? 'opacity:.5' : ''}"><div class="fila"><b class="sp">${esc(p.nombre)}</b><span class="pill ${e.vivo ? 'info' : e.vencido && e.quedan > 0 ? 'mal' : ''}">${p.estado !== 'ACTIVO' ? 'Anulado' : e.quedan <= 0 ? 'Terminado' : e.vencido ? 'Vencido' : `Quedan ${e.quedan}`}</span></div>
             <div class="pack-barra">${[...Array(p.sesiones)].map((_, i) => `<i class="${i < e.usadas ? 'u' : ''}"></i>`).join('')}</div>
-            <small class="muted">${e.usadas} de ${p.sesiones} usadas · comprado ${dmy(p.fecha)}${p.vence ? ' · vence ' + dmy(p.vence) : ''}</small></div>`; }).join('') || '<p class="muted" style="margin:0">No compró packs</p>'}</div></div>
+            <small class="muted">${e.usadas} de ${p.sesiones} usadas · comprado ${dmy(p.fecha)}${p.vence ? ' · vence ' + dmy(p.vence) : ' · no vence'}</small>
+            ${p.estado === 'ACTIVO' && e.quedan > 0 ? `<button class="btn chico" data-pkv="${p.id}" style="margin-top:6px">${ico('lapiz')} ${e.vencido ? 'Vencido: cambiar vencimiento' : 'Cambiar vencimiento'}</button>` : ''}</div>`; }).join('') || '<p class="muted" style="margin:0">No compró packs</p>'}</div></div>
       <div><div class="card" style="padding:6px 14px"><h2 style="margin:10px 0 4px">${ico('reloj')} Historial de turnos</h2><div class="lista">${turnos.filter(t => !proximos.includes(t)).slice(0, 30).map(t => `<div class="it" data-t="${t.id}"><div class="tx"><b>${dmy(t.fecha)} · ${esc(t.servicio)}</b><small>${t.hora}</small></div><span class="estado-t ${t.estado}">${ESTADOS_T[t.estado]}</span></div>`).join('') || vacio('reloj', 'Sin turnos anteriores')}</div></div></div></div>`;
     else if (TAB_FICHA === 'depi') fichaDepi(cont, c, re);
     else if (TAB_FICHA === 'salud') {
@@ -122,9 +124,9 @@ PANTALLAS.ficha = async (main, { id }) => {
       $('#saM').onclick = e => { const b = e.target.closest('[data-a]'); if (b) b.classList.toggle('act'); };
       $('#saOk').onclick = async () => { try { await guardarSalud(c, { marcados: $$('#saM button.act').map(b => b.dataset.a), alergias: val('sa_al'), medicacion: val('sa_me'), fototipo: val('sa_fo'), otras: $('#sa_ot').value }, val('sa_co')); toast('Ficha guardada'); re(); } catch (e) { fallo(e); } };
     } else if (TAB_FICHA === 'sesiones') {
-      cont.innerHTML = `<div class="card" style="padding:6px 14px"><h2 style="margin:10px 0 4px">${ico('nota')} Qué se le hizo<span class="sp"></span><button class="btn chico acento" id="seN">${ico('plus')} Anotar</button></h2>
-        <div class="lista">${sesiones.map(s => `<div class="it" data-se="${s.id}" style="align-items:flex-start"><div class="av">${ico('hoja')}</div><div class="tx"><b>${dmy(s.fecha)} · ${esc(s.servicio || 'Sesión')}</b>
-          ${zonasSesion(s).length ? `<small style="white-space:normal">Zonas: ${lineaZonasSesion(s, dep.numeros[s.id])}</small>` : s.zona ? `<small>Zona: ${esc(s.zona)}</small>` : ''}${s.detalle ? `<small>${esc(s.detalle)}</small>` : ''}${s.nota ? `<small style="white-space:normal">${esc(s.nota)}</small>` : ''}</div></div>`).join('') || vacio('nota', 'Todavía no hay notas. Se cargan al cobrar cada atención, o con "Anotar".')}</div></div>`;
+      cont.innerHTML = `<div class="card" style="padding:6px 14px"><h2 style="margin:10px 0 4px">${ico('nota')} Sesiones de estética<span class="sp"></span><button class="btn chico acento" id="seN">${ico('plus')} Anotar</button></h2>
+        <div class="lista">${est.map(s => `<div class="it" data-se="${s.id}" style="align-items:flex-start"><div class="av">${ico('hoja')}</div><div class="tx"><b>${dmy(s.fecha)} · ${esc(s.servicio || 'Sesión')}${nroEst[s.id] ? ` <span class="pill info">Sesión ${nroEst[s.id]}</span>` : ''}</b>
+          ${s.zona ? `<small>Zona: ${esc(s.zona)}</small>` : ''}${s.detalle ? `<small>${esc(s.detalle)}</small>` : ''}${s.nota ? `<small style="white-space:normal">${esc(s.nota)}</small>` : ''}</div></div>`).join('') || vacio('nota', 'Todavía no hay sesiones de estética. Se cargan al cobrar cada atención, o con "Anotar". Las de depilación están en la pestaña Depilación.')}</div></div>`;
       $('#seN').onclick = () => editarSesion({ clienta_id: c.id }, re);
       cont.onclick = e => { const b = e.target.closest('[data-se]'); if (b) editarSesion(DB.get('sesiones', b.dataset.se), re); };
     } else if (TAB_FICHA === 'fotos') {
@@ -159,6 +161,7 @@ PANTALLAS.ficha = async (main, { id }) => {
   main.onclick = e => {
     const t = e.target.closest('[data-t]'); if (t) verTurno(+t.dataset.t, re);
     if (e.target.closest('#fPack')) venderPack(c.id, re);
+    const pkv = e.target.closest('[data-pkv]'); if (pkv) cambiarVenceUI(DB.get('packs', +pkv.dataset.pkv), re);
   };
   $('#fEd').onclick = () => editarClienta(c, re);
   if ($('#fWa')) $('#fWa').onclick = () => abrirWa(c.telefono, `Hola ${c.nombre.split(' ')[0]}! `);
@@ -170,6 +173,20 @@ PANTALLAS.ficha = async (main, { id }) => {
   };
 };
 
+/* (04/12) cambiar el vencimiento de un pack ya vendido: una fecha o "no vence" */
+function cambiarVenceUI(p, luego) {
+  if (!p) return;
+  const e = estadoPack(p), sug = sumarDias(hoy(), 60);
+  const m = modal(`${ico('pack')} Vencimiento del pack`, `<p style="margin-top:0"><b>${esc(nomClienta(p.clienta_id))}</b> · ${esc(p.nombre)}<br><span class="chico muted">${e.usadas} de ${p.sesiones} usadas · comprado ${dmy(p.fecha)} · ${p.vence ? (e.vencido ? 'venció' : 'vence') + ' el ' + dmy(p.vence) : 'no vence'}</span></p>
+    <div class="campo"><label>Vence el</label><input type="date" id="pvF" value="${p.vence && !e.vencido ? p.vence : sug}"></div>
+    <label class="chk" style="margin-top:10px"><input type="checkbox" id="pvNo" ${p.vence ? '' : 'checked'}> No vence</label>`,
+    `<button class="btn" data-cerrar>Cancelar</button><button class="btn pri" id="pvOk">${ico('check')} Guardar</button>`);
+  const sync = () => { $('#pvF', m).disabled = $('#pvNo', m).checked; }; $('#pvNo', m).onchange = sync; sync();
+  $('#pvOk', m).onclick = async () => { try {
+    const f = $('#pvNo', m).checked ? '' : val('pvF', m);
+    if (!$('#pvNo', m).checked && !f) throw new Error('Elegí la fecha o tildá "No vence"');
+    await cambiarVencePack(p.id, f); m.cerrar(); toast(f ? 'Vence el ' + dmy(f) : 'Ahora no vence'); luego && luego(); } catch (er) { fallo(er); } };
+}
 function venderPack(cid, luego) {
   const pl = DB.donde('paquetes', p => p.activo !== false);
   if (!pl.length) return toast('Primero armá los packs en Configuración > Packs', true);
@@ -188,18 +205,24 @@ function editarSesion(s, luego) {
   const m = modal(s.id ? 'Sesión' : 'Anotar sesión', `<div class="form"><div class="campo"><label>Fecha</label><input type="date" id="es_f" value="${s.fecha || hoy()}"></div>
       <div class="campo"><label>Tratamiento</label><input id="es_s" value="${esc(s.servicio || '')}" list="esServ"><datalist id="esServ">${serviciosActivos().map(x => `<option value="${esc(x.nombre)}">`).join('')}</datalist></div>
       <div class="campo full" id="es_zw"></div>
-      <div class="campo" id="es_zc"><label>Zona</label><input id="es_z" value="${esc(s.zona || '')}"></div><div class="campo"><label>Parámetros / productos</label><input id="es_d" value="${esc(s.detalle || '')}"></div>
+      <div class="campo" id="es_zc"><label>Zona</label><input id="es_z" value="${esc(s.zona || '')}"></div>
+      <div class="campo" id="es_nc"><label>Nº de sesión (de esa zona)</label><input id="es_nro" type="number" min="1" inputmode="numeric" value="${s.id ? (s.nro || numerosEstetica(s.clienta_id)[s.id] || '') : ''}"></div>
+      <div class="campo"><label>Parámetros / productos</label><input id="es_d" value="${esc(s.detalle || '')}"></div>
       <div class="campo full"><label>Observaciones</label><textarea id="es_n">${esc(s.nota || '')}</textarea></div></div>`,
     `${s.id ? `<button class="btn rojo" id="esB">${ico('trash')}</button>` : ''}<button class="btn" data-cerrar>Cancelar</button><button class="btn pri" id="esOk">${ico('check')} Guardar</button>`);
   const zw = zonasWidget($('#es_zw', m), s.clienta_id, { zonas: d0, zparam: s.zparam }, s.id || null);
   const modoDepi = () => esDepi(val('es_s', m)) || !zw.vacio();
-  const revisar = () => { const dp = modoDepi(); $('#es_zw', m).hidden = !dp && !d0.length; $('#es_zc', m).hidden = dp && !(s.zona && !d0.length); };
+  let nroTocado = !!s.id;
+  const sugerirNro = () => { if (!nroTocado) $('#es_nro', m).value = siguienteNroEstetica(s.clienta_id, val('es_z', m), val('es_s', m), s.id || null); };
+  const revisar = () => { const dp = modoDepi(); $('#es_zw', m).hidden = !dp && !d0.length; $('#es_zc', m).hidden = dp && !(s.zona && !d0.length); $('#es_nc', m).hidden = dp || esDepi(val('es_s', m)); sugerirNro(); };
+  $('#es_nro', m).addEventListener('input', () => { nroTocado = true; });
+  $('#es_z', m).addEventListener('input', sugerirNro);
   $('#es_s', m).addEventListener('input', revisar); $('#es_zw', m).addEventListener('click', () => setTimeout(revisar, 0)); revisar();
   if ($('#esB', m)) $('#esB', m).onclick = async () => { if (!await confirmar('¿Borrar esta nota de sesión?', 'Borrar', true)) return; try { await DB.borrar('sesiones', s.id); m.cerrar(); luego && luego(); } catch (e) { fallo(e); } };
   $('#esOk', m).onclick = async () => { try {
     const z = zw.get(), dp = modoDepi();
     if (dp && esDepi(val('es_s', m)) && !z.zonas.length && !val('es_d', m) && !$('#es_n', m).value.trim()) throw new Error('Tocá las zonas que trabajaste');
     await guardarSesion({ id: s.id, clienta_id: s.clienta_id, fecha: val('es_f', m), servicio: val('es_s', m), zona: dp && z.zonas.length && d0.length && !Array.isArray(s.zonas) ? '' : val('es_z', m),
-      detalle: val('es_d', m), nota: $('#es_n', m).value, ...(dp ? z : {}) });
+      detalle: val('es_d', m), nota: $('#es_n', m).value, nro: val('es_nro', m), ...(dp ? z : {}) });
     m.cerrar(); toast('Guardado'); luego && luego(); } catch (e) { fallo(e); } };
 }

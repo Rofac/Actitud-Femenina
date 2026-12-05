@@ -80,3 +80,13 @@ MUY IMPORTANTE PARA LA CLIENTA
   se pierde todo. Copia una vez por semana (la app avisa).
 - La ficha tiene datos de salud y fotos: conviene ponerle clave al celular y a la app.
 - Cada celular tiene sus propios datos (no se sincronizan entre celulares).
+
+VERSIONES
+- af-1.2.2 (05/12/2026): se le pasaron los arreglos de Tiempo Relax 1.2.1 y 1.2.2:
+  · COMBOS / PACKS: si la clienta tiene un combo vivo, el turno ofrece "Atendida (sesión N del combo)" sin cobrar;
+    después muestra "Sesión N de M · le quedan X · Debe $…" con "Anotar una entrega" (paga de a poco).
+    "Atendida · cobrar aparte" para lo que no es del combo.
+  · En la ficha, cada pack tiene "Cambiar vencimiento" (fecha o "No vence"). Si el combo venció, el turno lo avisa.
+  · Al armar un pack con vigencia de menos de 30 días pide confirmación (para no poner 2 días por error).
+  · Estética: pestaña "Estética" con las sesiones numeradas por servicio/zona (Sesión 1, 2, 3…).
+- af-1.2.0 (21/11/2026): primera versión (copia de Tiempo Relax con marca, colores y servicios propios).

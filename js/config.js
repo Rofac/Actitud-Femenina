@@ -189,6 +189,7 @@ function editarPaquete(x, luego) {
     const s = DB.get('servicios', val('pq_s', m)), n = parseInt(val('pq_c', m)) || 0, precio = r2(n0($('#pq_p', m).value)), vig = parseInt(val('pq_v', m)) || 0;
     if (!s) throw new Error('Elegí el servicio'); if (n < 2 || n > 100) throw new Error('El pack tiene que tener entre 2 y 100 sesiones'); if (precio <= 0) throw new Error('Poné el precio del pack');
     if (vig < 0 || vig > 3650) throw new Error('Revisá los días de vencimiento');
+    if (vig > 0 && vig < 30 && !await confirmar(`El pack vence a los <b>${vig} día${vig === 1 ? '' : 's'}</b> de venderlo.<br><br>¿Es así? (si querés 2 meses, poné 60; si no vence, dejalo vacío)`, 'Sí, está bien', false)) return;
     const nombre = val('pq_n', m) || `${s.nombre} · ${n} sesiones`;
     await DB.guardar('paquetes', Object.assign(x, { servicio_id: s.id, sesiones: n, precio, vigencia_dias: vig, nombre, activo: x.id ? $('#pq_a', m).checked : true }));
     await DB.anotar('Pack guardado', `${nombre} ${money(precio)}`); m.cerrar(); toast('Guardado'); luego && luego(); } catch (e) { fallo(e); } };
