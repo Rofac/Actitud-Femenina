@@ -66,6 +66,7 @@ PANTALLAS.config = async (main) => {
 
     <div class="card"><h2>${ico('wa')} Mensajes de WhatsApp</h2><div class="form">
       <div class="campo full"><label>Recordatorio del turno ({nombre}, {servicio}, {dia}, {hora}, {negocio})</label><textarea id="cf_mr">${esc(c.msg_recordatorio)}</textarea></div>
+      <div class="campo full"><label>Turno de depilación: se manda al reservarlo y como recordatorio ({nombre}, {servicio}, {dia}, {hora}, {negocio})</label><textarea id="cf_mtd" rows="9">${esc(c.msg_turno_depi)}</textarea></div>
       <div class="campo full"><label>Saludo de cumpleaños ({nombre}, {negocio})</label><textarea id="cf_mc">${esc(c.msg_cumple)}</textarea></div>
       <div class="campo full"><label>Para las que hace mucho que no vienen ({nombre}, {negocio})</label><textarea id="cf_mv">${esc(c.msg_volver)}</textarea></div>
       <div class="campo"><label>Avisar de clientas que no vienen hace … días</label><input id="cf_ds" inputmode="numeric" value="${esc(c.dias_sin_venir)}"></div></div>
@@ -117,7 +118,7 @@ PANTALLAS.config = async (main) => {
   $('#cfLogo').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { await DB.setCfg('logo', await leerFoto(f, 360)); pintarMenu(); toast('Logo cambiado'); re(); } catch (x) { fallo(x); } };
   if ($('#cfLogoQ')) $('#cfLogoQ').onclick = async () => { try { await DB.setCfg('logo', ''); pintarMenu(); re(); } catch (x) { fallo(x); } };
   $('#cfG2').onclick = async () => { try { await DB.setCfg('msg_recordatorio', $('#cf_mr').value.trim() || CONFIG_INICIAL.msg_recordatorio); await DB.setCfg('msg_cumple', $('#cf_mc').value.trim() || CONFIG_INICIAL.msg_cumple);
-    await DB.setCfg('msg_volver', $('#cf_mv').value.trim() || CONFIG_INICIAL.msg_volver); await DB.setCfg('dias_sin_venir', Math.max(7, parseInt(val('cf_ds')) || 60)); toast('Guardado'); } catch (e) { fallo(e); } };
+    await DB.setCfg('msg_volver', $('#cf_mv').value.trim() || CONFIG_INICIAL.msg_volver); await DB.setCfg('msg_turno_depi', $('#cf_mtd').value.trim() || CONFIG_INICIAL.msg_turno_depi); await DB.setCfg('dias_sin_venir', Math.max(7, parseInt(val('cf_ds')) || 60)); toast('Guardado'); } catch (e) { fallo(e); } };
   $('#cfG3').onclick = async () => { try { const me = lineas('cf_me'), ga = lineas('cf_ga'), an = lineas('cf_an'); if (!me.length) throw new Error('Tiene que haber al menos un medio de pago');
     await DB.setCfg('medios', me); await DB.setCfg('categorias_gasto', ga.length ? ga : ['Otros']); await DB.setCfg('antecedentes', an); toast('Guardado'); } catch (e) { fallo(e); } };
   $('#cfDias').onclick = e => { const b = e.target.closest('[data-d]'); if (b) b.classList.toggle('logrado'); };

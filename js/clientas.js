@@ -92,7 +92,7 @@ PANTALLAS.ficha = async (main, { id }) => {
       ${c.notas ? `<p class="muted" style="margin:10px 0 0;white-space:pre-wrap">${esc(c.notas)}</p>` : ''}
       ${marcas.length ? `<div class="antec" style="margin-top:10px">${marcas.map(x => `<span class="pill warn">${ico('salud')} ${esc(x)}</span>`).join('')}</div>` : ''}</div>
     <div class="estado-cuota ${claseSaldo(c.saldo) === 'info' ? 'ok' : claseSaldo(c.saldo)}" style="margin-bottom:14px"><div class="tx"><b>${textoSaldo(c.saldo)}</b>
-      <div class="chico">${packs.filter(p => estadoPack(p).vivo).map(p => `${esc(p.nombre)}: quedan ${estadoPack(p).quedan}`).join(' · ') || 'Sin packs activos'}</div></div>
+      <div class="chico">${packs.filter(p => estadoPack(p).vivo).map(p => `${esc(nombrePack(p))}: quedan ${estadoPack(p).quedan}`).join(' · ') || 'Sin packs activos'}</div></div>
       <button class="btn" id="fTur">${ico('agenda')} Turno</button><button class="btn" id="fPag">${ico('caja')} Pago</button><button class="btn acento" id="fCob">${ico('check')} Cobrar</button></div>
     <div class="tabsf" id="fTabs">${tabs.map(([k, t]) => `<button data-tab="${k}" class="${TAB_FICHA === k ? 'act' : ''}">${t}</button>`).join('')}</div>
     <div id="fCont"></div>`;
@@ -103,10 +103,10 @@ PANTALLAS.ficha = async (main, { id }) => {
         <div class="card" style="padding:6px 14px"><h2 style="margin:10px 0 4px">${ico('agenda')} Próximos turnos</h2><div class="lista">${proximos.map(t => `<div class="it" data-t="${t.id}"><div class="av">${+t.fecha.slice(8)}</div>
           <div class="tx"><b>${DIAS_C[diaSemana(t.fecha)]} ${dm(t.fecha)} · ${t.hora}</b><small>${esc(t.servicio)}</small></div><span class="estado-t ${t.estado}">${ESTADOS_T[t.estado]}</span></div>`).join('') || vacio('agenda', 'Sin turnos próximos')}</div></div>
         <div class="card"><h2>${ico('pack')} Packs<span class="sp"></span><button class="btn chico acento" id="fPack">${ico('plus')} Vender pack</button></h2>${packs.map(p => { const e = estadoPack(p);
-          return `<div style="padding:8px 0;border-bottom:1px solid var(--borde);${p.estado !== 'ACTIVO' ? 'opacity:.5' : ''}"><div class="fila"><b class="sp">${esc(p.nombre)}</b><span class="pill ${e.vivo ? 'info' : e.vencido && e.quedan > 0 ? 'mal' : ''}">${p.estado !== 'ACTIVO' ? 'Anulado' : e.quedan <= 0 ? 'Terminado' : e.vencido ? 'Vencido' : `Quedan ${e.quedan}`}</span></div>
+          return `<div style="padding:8px 0;border-bottom:1px solid var(--borde);${p.estado !== 'ACTIVO' ? 'opacity:.5' : ''}"><div class="fila"><b class="sp">${esc(p.nombre)}${p.zona ? ` <span class="pill acento">${esc(p.zona)}</span>` : ''}</b><span class="pill ${e.vivo ? 'info' : e.vencido && e.quedan > 0 ? 'mal' : ''}">${p.estado !== 'ACTIVO' ? 'Anulado' : e.quedan <= 0 ? 'Terminado' : e.vencido ? 'Vencido' : `Quedan ${e.quedan}`}</span></div>
             <div class="pack-barra">${[...Array(p.sesiones)].map((_, i) => `<i class="${i < e.usadas ? 'u' : ''}"></i>`).join('')}</div>
             <small class="muted">${e.usadas} de ${p.sesiones} usadas · comprado ${dmy(p.fecha)}${p.vence ? ' · vence ' + dmy(p.vence) : ' · no vence'}</small>
-            ${p.estado === 'ACTIVO' && e.quedan > 0 ? `<button class="btn chico" data-pkv="${p.id}" style="margin-top:6px">${ico('lapiz')} ${e.vencido ? 'Vencido: cambiar vencimiento' : 'Cambiar vencimiento'}</button>` : ''}</div>`; }).join('') || '<p class="muted" style="margin:0">No compró packs</p>'}</div></div>
+            ${p.estado === 'ACTIVO' && e.quedan > 0 ? `<div class="fila" style="margin-top:6px;gap:6px;flex-wrap:wrap"><button class="btn chico" data-pkv="${p.id}">${ico('lapiz')} ${e.vencido ? 'Vencido: cambiar vencimiento' : 'Cambiar vencimiento'}</button><button class="btn chico" data-pkz="${p.id}">${ico('lapiz')} ${p.zona ? 'Cambiar zona' : 'Poner zona'}</button></div>` : ''}</div>`; }).join('') || '<p class="muted" style="margin:0">No compró packs</p>'}</div></div>
       <div><div class="card" style="padding:6px 14px"><h2 style="margin:10px 0 4px">${ico('reloj')} Historial de turnos</h2><div class="lista">${turnos.filter(t => !proximos.includes(t)).slice(0, 30).map(t => `<div class="it" data-t="${t.id}"><div class="tx"><b>${dmy(t.fecha)} · ${esc(t.servicio)}</b><small>${t.hora}</small></div><span class="estado-t ${t.estado}">${ESTADOS_T[t.estado]}</span></div>`).join('') || vacio('reloj', 'Sin turnos anteriores')}</div></div></div></div>`;
     else if (TAB_FICHA === 'depi') fichaDepi(cont, c, re);
     else if (TAB_FICHA === 'salud') {
@@ -162,6 +162,7 @@ PANTALLAS.ficha = async (main, { id }) => {
     const t = e.target.closest('[data-t]'); if (t) verTurno(+t.dataset.t, re);
     if (e.target.closest('#fPack')) venderPack(c.id, re);
     const pkv = e.target.closest('[data-pkv]'); if (pkv) cambiarVenceUI(DB.get('packs', +pkv.dataset.pkv), re);
+    const pkz = e.target.closest('[data-pkz]'); if (pkz) cambiarZonaUI(DB.get('packs', +pkz.dataset.pkz), re);
   };
   $('#fEd').onclick = () => editarClienta(c, re);
   if ($('#fWa')) $('#fWa').onclick = () => abrirWa(c.telefono, `Hola ${c.nombre.split(' ')[0]}! `);
@@ -186,6 +187,15 @@ function cambiarVenceUI(p, luego) {
     const f = $('#pvNo', m).checked ? '' : val('pvF', m);
     if (!$('#pvNo', m).checked && !f) throw new Error('Elegí la fecha o tildá "No vence"');
     await cambiarVencePack(p.id, f); m.cerrar(); toast(f ? 'Vence el ' + dmy(f) : 'Ahora no vence'); luego && luego(); } catch (er) { fallo(er); } };
+}
+/* (20/12) zona del combo (ej. Abdomen, Piernas): así dos combos iguales no se mezclan */
+function cambiarZonaUI(p, luego) {
+  if (!p) return;
+  const m = modal(`${ico('pack')} Zona del combo`, `<p style="margin-top:0"><b>${esc(nomClienta(p.clienta_id))}</b> · ${esc(p.nombre)}</p>
+    <div class="campo"><label>Zona</label><input id="pzZ" value="${esc(p.zona || '')}" placeholder="Ej. Abdomen, Piernas, Glúteos" autocomplete="off"></div>`,
+    `<button class="btn" data-cerrar>Cancelar</button><button class="btn pri" id="pzOk">${ico('check')} Guardar</button>`);
+  setTimeout(() => $('#pzZ', m).focus(), 50);
+  $('#pzOk', m).onclick = async () => { try { const z = val('pzZ', m); await cambiarZonaPack(p.id, z); m.cerrar(); toast(z ? 'Zona: ' + z : 'Sin zona'); luego && luego(); } catch (er) { fallo(er); } };
 }
 function venderPack(cid, luego) {
   const pl = DB.donde('paquetes', p => p.activo !== false);

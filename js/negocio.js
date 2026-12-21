@@ -30,8 +30,11 @@ function estadoPack(p) {
   const vencido = !!p.vence && p.vence < hoy();
   return { usadas, quedan, vencido, vivo: p.estado === 'ACTIVO' && quedan > 0 && !vencido };
 }
+/* (20/12) cada combo puede tener su ZONA (ej. Abdomen, Piernas): así dos combos iguales no se mezclan */
+const nombrePack = p => p ? p.nombre + (p.zona ? ' · ' + p.zona : '') : '';
 /* el pack que se usa para un servicio: el que vence primero y todavía tiene sesiones */
 const packsDe = cid => DB.donde('packs', p => p.clienta_id === cid && p.estado === 'ACTIVO');
+const packsVivos = cid => packsDe(cid).filter(p => estadoPack(p).vivo).sort((a, b) => (a.vence || '9999').localeCompare(b.vence || '9999') || a.id - b.id);
 const packParaServicio = (cid, sid) => packsDe(cid).filter(p => p.servicio_id === sid && estadoPack(p).vivo).sort((a, b) => (a.vence || '9999').localeCompare(b.vence || '9999') || a.id - b.id)[0] || null;
 
 /* ---------------------------------------------------------------- clientas */
@@ -138,8 +141,10 @@ async function registrarVenta({ clienta_id, turno_id, items, descuento, pagos, f
       const pl = DB.get('paquetes', it.paquete_id); if (!pl) throw new Error('Elegí el pack');
       const precio = it.precio === undefined || it.precio === '' ? +pl.precio || 0 : r2(n0(it.precio)); if (precio < 0) throw new Error('Precio inválido');
       if (cant !== 1) throw new Error('Los packs se venden de a uno');
-      const l = { tipo: 'PACK', paquete_id: pl.id, servicio_id: pl.servicio_id, nombre: pl.nombre, cant: 1, precio, subtotal: precio, pack_id: null };
-      lineas.push(l); packsNuevos.push({ l, pl, ref: it.ref });
+      const zona = String(it.zona || '').replace(/\s+/g, ' ').trim();
+      const l = { tipo: 'PACK', paquete_id: pl.id, servicio_id: pl.servicio_id, nombre: pl.nombre + (zona ? ' · ' + zona : ''), cant: 1, precio, subtotal: precio, pack_id: null };
+      if (zona) l.zona = zona;
+      lineas.push(l); packsNuevos.push({ l, pl, ref: it.ref, zona });
     } else if (it.tipo === 'SESION_PACK') {
       lineas.push({ tipo: 'SESION_PACK', pack_id: it.pack_id, pack_ref: it.pack_ref, servicio_id: it.servicio_id, nombre: '', cant, precio: 0, subtotal: 0 });
     } else if (it.tipo === 'OTRO') {
@@ -154,15 +159,16 @@ async function registrarVenta({ clienta_id, turno_id, items, descuento, pagos, f
     if (l.pack_ref !== undefined && l.pack_ref !== null) {
       const pn = packsNuevos.find(x => x.ref === l.pack_ref); if (!pn) throw new Error('La sesión es de un pack que no está en este cobro');
       if (l.cant > pn.pl.sesiones) throw new Error('El pack no tiene tantas sesiones');
-      l.servicio_id = pn.pl.servicio_id; l.nombre = `${DB.get('servicios', pn.pl.servicio_id)?.nombre || ''} (sesión del pack)`;
+      l.servicio_id = pn.pl.servicio_id; l.nombre = `${DB.get('servicios', pn.pl.servicio_id)?.nombre || ''} (sesión del pack)`; l.zona_pack = pn.zona;
     } else {
       const p = DB.get('packs', l.pack_id); if (!p || p.clienta_id !== c.id || p.estado !== 'ACTIVO') throw new Error('Ese pack no es de esta clienta');
       const e = estadoPack(p);
       const pedidas = lineas.filter(x => x.tipo === 'SESION_PACK' && x.pack_id === p.id).reduce((s, x) => s + x.cant, 0);
-      if (e.vencido) throw new Error(`El pack "${p.nombre}" venció el ${dmy(p.vence)}`);
-      if (pedidas > e.quedan) throw new Error(`Al pack "${p.nombre}" le ${e.quedan === 1 ? 'queda 1 sesión' : `quedan ${e.quedan} sesiones`}`);
-      l.servicio_id = p.servicio_id; l.nombre = `${DB.get('servicios', p.servicio_id)?.nombre || p.nombre} (sesión ${e.usadas + 1} de ${p.sesiones})`;
-      l.nro_pack = e.usadas + 1;
+      if (e.vencido) throw new Error(`El pack "${nombrePack(p)}" venció el ${dmy(p.vence)}`);
+      if (pedidas > e.quedan) throw new Error(`Al pack "${nombrePack(p)}" le ${e.quedan === 1 ? 'queda 1 sesión' : `quedan ${e.quedan} sesiones`}`);
+      const yaEnEste = lineas.filter(x => x !== l && x.tipo === 'SESION_PACK' && x.pack_id === p.id && x.nro_pack).length;
+      l.servicio_id = p.servicio_id; l.nombre = `${DB.get('servicios', p.servicio_id)?.nombre || p.nombre}${p.zona ? ' · ' + p.zona : ''} (sesión ${e.usadas + 1 + yaEnEste} de ${p.sesiones})`;
+      l.nro_pack = e.usadas + 1 + yaEnEste; l.zona_pack = p.zona || '';
     }
   }
   const bruto = r2(lineas.reduce((s, l) => s + l.subtotal, 0));
@@ -174,34 +180,50 @@ async function registrarVenta({ clienta_id, turno_id, items, descuento, pagos, f
     saldo_antes: r2(c.saldo || 0), nota: (nota || '').trim(), estado: 'ACTIVO' });
   for (const pn of packsNuevos) {
     const p = await DB.guardar('packs', { clienta_id: c.id, paquete_id: pn.pl.id, servicio_id: pn.pl.servicio_id, nombre: pn.pl.nombre, sesiones: pn.pl.sesiones, precio: pn.l.precio,
-      fecha: f.slice(0, 10), vence: pn.pl.vigencia_dias ? sumarDias(f.slice(0, 10), pn.pl.vigencia_dias) : '', venta_id: v.id, estado: 'ACTIVO' });
+      fecha: f.slice(0, 10), vence: pn.pl.vigencia_dias ? sumarDias(f.slice(0, 10), pn.pl.vigencia_dias) : '', venta_id: v.id, estado: 'ACTIVO', zona: pn.zona || '' });
     pn.l.pack_id = p.id;
-    for (const l of lineas) if (l.tipo === 'SESION_PACK' && l.pack_ref === pn.ref) { l.pack_id = p.id; l.nombre = `${DB.get('servicios', p.servicio_id)?.nombre || p.nombre} (sesión 1 de ${p.sesiones})`; l.nro_pack = 1; }
+    for (const l of lineas) if (l.tipo === 'SESION_PACK' && l.pack_ref === pn.ref) { l.pack_id = p.id; l.nombre = `${DB.get('servicios', p.servicio_id)?.nombre || p.nombre}${p.zona ? ' · ' + p.zona : ''} (sesión 1 de ${p.sesiones})`; l.nro_pack = 1; }
   }
-  const sesPack = lineas.find(l => l.tipo === 'SESION_PACK');      // (04/12) la sesión del combo queda anotada sola en Estética, con su número
-  const nroPack = sesPack ? sesPack.nro_pack : 0;
-  for (const l of lineas) { delete l.pack_ref; delete l.nro_pack; }
+  const sesPacks = lineas.filter(l => l.tipo === 'SESION_PACK').map(l => ({ servicio_id: l.servicio_id, nombre: l.nombre, nro: l.nro_pack, zona: l.zona_pack || '' }));   // (04/12, 20/12) cada sesión de combo queda anotada en Estética, con su zona y su número
+  const sesPack = sesPacks[0] || null;
+  for (const l of lineas) { delete l.pack_ref; delete l.nro_pack; delete l.zona_pack; }
   await DB.guardar('ventas', v);
   await moverSaldo(c, total - pagado);
   c.ultima_visita = f.slice(0, 10); await DB.guardar('clientas', c);
   if (t) { t.estado_antes = t.estado; t.estado = 'ATENDIDO'; t.venta_id = v.id; await DB.guardar('turnos', t); }
   const hayNotas = sesion && (sesion.zona || sesion.detalle || sesion.nota || (sesion.zonas || []).length);
   if (sesPack && !(sesion && (sesion.zonas || []).length)) {         // sesión de combo (estética): servicio sin "(sesión N de M)" y Nº = el del combo
-    await guardarSesion(Object.assign({ clienta_id: c.id, fecha: f.slice(0, 10), turno_id: t ? t.id : null, venta_id: v.id }, sesion || {},
-      { servicio: DB.get('servicios', sesPack.servicio_id)?.nombre || sesPack.nombre, nro: nroPack }));
+    for (const [i, sp] of sesPacks.entries()) {
+      const extra = { servicio: DB.get('servicios', sp.servicio_id)?.nombre || sp.nombre, nro: sp.nro };
+      if (sp.zona) extra.zona = sp.zona;
+      // las notas de la sesión van en la primera; si hay dos combos, cada uno queda con su zona
+      await guardarSesion(Object.assign({ clienta_id: c.id, fecha: f.slice(0, 10), turno_id: t ? t.id : null, venta_id: v.id }, i === 0 ? (sesion || {}) : {}, extra));
+    }
   } else if (hayNotas) await guardarSesion({ clienta_id: c.id, fecha: f.slice(0, 10), turno_id: t ? t.id : null, venta_id: v.id,
     servicio: lineas.filter(l => l.tipo !== 'PACK' && l.tipo !== 'OTRO').map(l => l.nombre).join(', '), ...sesion });
   await DB.anotar('Cobro', `${c.nombre} · ${lineas.map(l => l.nombre).join(', ')} · ${money2(total)}${total - pagado > 0.009 ? ' · queda debiendo ' + money2(total - pagado) : ''}`);
   return v;
 }
 /* (04/12) "Atendida" con combo: descuenta la sesión del pack SIN cobrar (la plata se anota aparte con "Pago") */
-async function atenderConPack(turno_id, nota) {
+async function atenderConPack(turno_id, nota, packIds) {
   const t = DB.get('turnos', turno_id); if (!t) throw new Error('Ese turno no existe');
   const c = DB.get('clientas', t.clienta_id); if (!c) throw new Error('Clienta borrada');
-  const pk = packParaServicio(c.id, t.servicio_id); if (!pk) throw new Error('No tiene un pack activo para ' + t.servicio);
-  const v = await registrarVenta({ clienta_id: c.id, turno_id: t.id, items: [{ tipo: 'SESION_PACK', pack_id: pk.id, servicio_id: t.servicio_id, cant: 1 }], pagos: [], fecha: t.fecha,
+  // (20/12) se pueden usar varios combos en el mismo turno (ej. Abdomen y Piernas)
+  let lista = (packIds || []).map(id => DB.get('packs', +id)).filter(Boolean);
+  if (packIds && !lista.length) throw new Error('Tildá al menos un combo');
+  if (!packIds) { const p1 = packParaServicio(c.id, t.servicio_id); if (!p1) throw new Error('No tiene un pack activo para ' + t.servicio); lista = [p1]; }
+  const pk = lista[0];
+  const v = await registrarVenta({ clienta_id: c.id, turno_id: t.id, items: lista.map(p => ({ tipo: 'SESION_PACK', pack_id: p.id, servicio_id: p.servicio_id, cant: 1 })), pagos: [], fecha: t.fecha,
     sesion: { nota: (nota || '').trim() } });
-  return { venta: v, pack: pk, estado: estadoPack(pk), clienta: DB.get('clientas', c.id) };
+  return { venta: v, pack: pk, estado: estadoPack(pk), packs: lista.map(p => ({ pack: p, estado: estadoPack(p) })), clienta: DB.get('clientas', c.id) };
+}
+/* (20/12) zona de un combo ya vendido (los viejos quedaron sin zona) */
+async function cambiarZonaPack(id, zona) {
+  DB.verificarEscritura();
+  const p = DB.get('packs', id); if (!p) throw new Error('Ese pack no existe');
+  const antes = p.zona || ''; p.zona = String(zona || '').replace(/\s+/g, ' ').trim(); await DB.guardar('packs', p);
+  await DB.anotar('Pack: zona', `${nomClienta(p.clienta_id)} · ${p.nombre}: ${antes || 'sin zona'} → ${p.zona || 'sin zona'}`);
+  return p;
 }
 /* (04/12) vencimiento de un pack ya vendido (vacío = no vence) */
 async function cambiarVencePack(id, vence) {
@@ -221,7 +243,7 @@ async function anularVenta(id, motivo) {
   for (const l of v.items.filter(l => l.tipo === 'PACK')) {
     const p = DB.get('packs', l.pack_id); if (!p) continue;
     const otros = usosPack(p).filter(u => u.venta.id !== v.id);
-    if (otros.length) throw new Error(`El pack "${p.nombre}" ya se usó en otras sesiones (${otros.map(u => dmy(u.venta.fecha)).join(', ')}): anulá primero esas sesiones`);
+    if (otros.length) throw new Error(`El pack "${nombrePack(p)}" ya se usó en otras sesiones (${otros.map(u => dmy(u.venta.fecha)).join(', ')}): anulá primero esas sesiones`);
   }
   for (const l of v.items.filter(l => l.tipo === 'PACK')) { const p = DB.get('packs', l.pack_id); if (p) { p.estado = 'ANULADO'; await DB.guardar('packs', p); } }
   await moverSaldo(DB.get('clientas', v.clienta_id), -(v.total - v.pagado));

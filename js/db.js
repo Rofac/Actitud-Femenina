@@ -15,6 +15,7 @@ const CONFIG_INICIAL = {
   dias_sin_venir: 60,                 // avisar de clientas que hace tanto que no vienen
   aviso_copia_dias: 7, ultima_copia: '', tema: 'light', letra: 'normal', pin: '', licencia: '',
   msg_recordatorio: 'Hola {nombre}! ✨ Te recuerdo tu turno de {servicio} el {dia} a las {hora} en {negocio}. ¿Me confirmás? Gracias!',
+  msg_turno_depi: 'Hola {nombre}! ✨ Te recuerdo tu turno de Depilación Definitiva\nDÍA: {dia} 📅\nHORA: {hora} hs 🕑\nRecomendaciones:\n• Rasurá la zona un día antes (no cera ni pinza)\n• Evitá el sol 48 hs antes y después\n• No uses cremas, desodorante ni perfume en la zona\n• Vení con ropa cómoda\n• ¡Por favor, sé puntual! ⏰\nTe esperamos en {negocio} ✨',
   msg_cumple: '¡Feliz cumple {nombre}! 🎉 Te deseamos un hermoso día. Te esperamos en {negocio} ✨',
   zonas_depi: [], depi_intervalo: 30,
   msg_depi: 'Hola {nombre}! ✨ Ya te toca la próxima sesión de depilación ({zonas}). ¿Te reservo un turno?',

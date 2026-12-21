@@ -29,6 +29,7 @@ const turnosDel = f => DB.donde('turnos', t => t.fecha === f).sort((a, b) => a.h
 
 function mensajeTurno(t, plantilla) {
   const c = DB.get('clientas', t.clienta_id);
+  if (!plantilla && (servEsDepi(t.servicio_id) || esDepi(t.servicio || ''))) plantilla = DB.cfg.msg_turno_depi || CONFIG_INICIAL.msg_turno_depi;   // depilación: mensaje con las recomendaciones
   return (plantilla || DB.cfg.msg_recordatorio || CONFIG_INICIAL.msg_recordatorio).replace(/\{nombre\}/g, c ? c.nombre.split(' ')[0] : '')
     .replace(/\{servicio\}/g, t.servicio).replace(/\{dia\}/g, t.fecha === hoy() ? 'hoy' : t.fecha === sumarDias(hoy(), 1) ? 'mañana ' + fechaLarga(t.fecha).toLowerCase() : fechaLarga(t.fecha).toLowerCase())
     .replace(/\{hora\}/g, t.hora).replace(/\{negocio\}/g, DB.cfg.nombre);
@@ -145,7 +146,7 @@ function editarTurno(t, luego) {
       const nuevo = !t.id, sena = nuevo && $('#et_sena', m).checked, wa = nuevo && $('#et_wa', m).checked;
       const g = await guardarTurno(t.id ? DB.get('turnos', t.id) : {}, d);
       m.cerrar(); toast('Turno guardado'); FECHA_AG = g.fecha; luego && luego();
-      if (wa) abrirWa(c.telefono, mensajeTurno(g, `Hola {nombre}! ✨ Te reservé el turno de {servicio} para el {dia} a las {hora} en ${DB.cfg.nombre}. ¡Te esperamos!`));
+      if (wa) abrirWa(c.telefono, mensajeTurno(g, servEsDepi(g.servicio_id) || esDepi(g.servicio || '') ? null : `Hola {nombre}! ✨ Te reservé el turno de {servicio} para el {dia} a las {hora} en ${DB.cfg.nombre}. ¡Te esperamos!`));
       if (sena) cobrarUI(c.id, luego, g);
     } catch (e) { btn.disabled = false; fallo(e); }
   };
@@ -158,6 +159,7 @@ function verTurno(id, luego) {
   const pk = c ? packParaServicio(c.id, t.servicio_id) : null, v = t.venta_id ? DB.get('ventas', t.venta_id) : null;
   const pkVen = c && !pk && t.estado !== 'ATENDIDO' ? packVencidoPara(c.id, t.servicio_id) : null;     // (04/12) combo vencido con sesiones
   const ep = pk ? estadoPack(pk) : null;
+  const vivos = c && pk ? packsVivos(c.id) : [];          // (20/12) si tiene más de un combo, elige cuál (o cuáles) usó hoy
   const alertas = c && c.salud ? [...(c.salud.marcados || []), c.salud.alergias ? 'Alergias: ' + c.salud.alergias : ''].filter(Boolean) : [];
   const m = modal(`${t.hora} · ${esc(t.servicio)}`, `<div class="fila" style="margin-bottom:10px"><div class="av">${esc(iniciales(c ? c.nombre : '?'))}</div><div class="sp"><b>${esc(c ? c.nombre : 'Clienta borrada')}</b>
       <div class="chico muted">${fechaLarga(t.fecha)} · ${t.hora} a ${finTurno(t)}</div></div><span class="estado-t ${t.estado}">${ESTADOS_T[t.estado]}</span></div>
@@ -165,13 +167,13 @@ function verTurno(id, luego) {
     ${c && !c.consentimiento && /depil|láser|laser/i.test(t.servicio) ? `<p class="chico warn" style="font-weight:800;margin-top:0">${ico('alerta')} Todavía no tiene cargado el consentimiento firmado (ficha de salud)</p>` : ''}
     ${pkVen ? `<div class="estado-cuota warn" style="margin-bottom:10px;padding:10px"><div class="tx chico"><b style="font-size:14px">${ico('pack')} ${esc(pkVen.nombre)} venció el ${dmy(pkVen.vence)}</b><br>Le quedan ${estadoPack(pkVen).quedan} sesiones. Si le das más plazo, se usa el combo y no se cobra la sesión.
       <div style="margin-top:6px"><button class="btn chico" id="vtVence">${ico('lapiz')} Cambiar vencimiento</button></div></div></div>` : ''}
-    <div class="antec" style="margin-bottom:10px">${pk ? `<span class="pill info">${ico('pack')} ${esc(pk.nombre)}: sesión ${ep.usadas + 1} de ${pk.sesiones}</span>` : ''}
+    <div class="antec" style="margin-bottom:10px">${pk ? `<span class="pill info">${ico('pack')} ${esc(nombrePack(pk))}: sesión ${ep.usadas + 1} de ${pk.sesiones}</span>` : ''}${vivos.filter(p => p !== pk).map(p => `<span class="pill info">${ico('pack')} ${esc(nombrePack(p))}: sesión ${estadoPack(p).usadas + 1} de ${p.sesiones}</span>`).join('')}
       ${totSen ? `<span class="pill ok">Seña ${money2(totSen)}</span>` : ''}${c && Math.abs(c.saldo || 0) > 0.009 ? `<span class="pill ${claseSaldo(c.saldo)}">${textoSaldo(c.saldo)}</span>` : ''}
       ${t.recordado ? `<span class="pill">Recordado ${dm(t.recordado)} ${t.recordado.slice(11)}</span>` : ''}</div>
     ${t.nota ? `<p class="muted" style="margin-top:0">📝 ${esc(t.nota)}</p>` : ''}
     ${v ? `<div class="it" id="vtV"><div class="av">$</div><div class="tx"><b>${!v.total && v.items.every(l => l.tipo === 'SESION_PACK') ? 'Sesión del combo (sin cobro)' : 'Cobrado: ' + money2(v.total)}</b><small>${v.items.map(l => esc(l.nombre)).join(', ')}</small></div>${ico('flecha')}</div>` : ''}
     ${t.estado !== 'ATENDIDO' && c ? `<div class="grid g2" style="gap:8px;margin-top:6px">
-      ${pk ? `<button class="btn acento ancho" id="vtAte">${ico('check')} Atendida (sesión ${ep.usadas + 1} del combo)</button>
+      ${pk ? `<button class="btn acento ancho" id="vtAte">${ico('check')} ${vivos.length > 1 ? 'Atendida · usar combo' : `Atendida (sesión ${ep.usadas + 1} del combo)`}</button>
       <button class="btn ancho" id="vtCob">${ico('caja')} Atendida · cobrar aparte</button>` : `<button class="btn acento ancho" id="vtCob">${ico('check')} Atendida · cobrar</button>`}
       ${t.estado === 'RESERVADO' ? `<button class="btn ancho" id="vtConf">${ico('check')} Confirmó</button>` : t.estado === 'CONFIRMADO' ? '' : `<button class="btn ancho" id="vtRes">Volver a reservado</button>`}
       ${c.telefono ? `<button class="btn ancho" id="vtWa">${ico('wa')} Recordar por WhatsApp</button>` : ''}
@@ -183,18 +185,29 @@ function verTurno(id, luego) {
   on('vtV', () => verVenta(v.id, re));
   on('vtCob', () => { m.cerrar(); cobrarAtencion(c.id, luego, t); });
   on('vtVence', () => { m.cerrar(); cambiarVenceUI(pkVen, () => verTurno(id, luego)); });
-  on('vtAte', async () => {          // (04/12) vino y es del combo: descuenta la sesión sin abrir el cobro
-    const b = $('#vtAte', m); if (b.disabled) return; b.disabled = true;
+  const atender = async (b, ids, alCerrar) => {          // (04/12) vino y es del combo: descuenta la sesión sin abrir el cobro
+    if (b.disabled) return; b.disabled = true;
     try {
-      const r = await atenderConPack(t.id); m.cerrar(); luego ? luego() : recargar();
-      const e = r.estado, cl = r.clienta, deb = Math.max(0, cl.saldo || 0);
-      const q = modal(`${ico('check')} Sesión ${e.usadas} de ${r.pack.sesiones}`, `<p style="margin-top:0;font-size:16px"><b>${esc(cl.nombre)}</b> · ${esc(r.pack.nombre)}</p>
-        <div class="pack-barra" style="margin-bottom:10px">${[...Array(r.pack.sesiones)].map((_, i) => `<i class="${i < e.usadas ? 'u' : ''}"></i>`).join('')}</div>
-        <p style="margin:0 0 6px">${e.quedan > 0 ? `Le ${e.quedan === 1 ? 'queda 1 sesión' : `quedan <b>${e.quedan}</b> sesiones`}.` : '<b>Terminó el combo.</b>'}</p>
-        <p style="margin:0;font-size:16px" class="${claseSaldo(cl.saldo)}"><b>${textoSaldo(cl.saldo)}</b></p>`,
+      const r = await atenderConPack(t.id, undefined, ids); alCerrar && alCerrar(); m.cerrar(); luego ? luego() : recargar();
+      const cl = r.clienta, deb = Math.max(0, cl.saldo || 0), uno = r.packs.length === 1;
+      const bloque = ({ pack: p, estado: e }) => `${uno ? '' : `<p style="margin:10px 0 4px;font-size:15px"><b>${esc(nombrePack(p))}</b> · sesión ${e.usadas} de ${p.sesiones}</p>`}
+        <div class="pack-barra" style="margin-bottom:${uno ? 10 : 4}px">${[...Array(p.sesiones)].map((_, i) => `<i class="${i < e.usadas ? 'u' : ''}"></i>`).join('')}</div>
+        <p style="margin:0 0 6px">${e.quedan > 0 ? `Le ${e.quedan === 1 ? 'queda 1 sesión' : `quedan <b>${e.quedan}</b> sesiones`}.` : '<b>Terminó el combo.</b>'}</p>`;
+      const q = modal(`${ico('check')} ${uno ? `Sesión ${r.estado.usadas} de ${r.pack.sesiones}` : `${r.packs.length} combos usados`}`, `<p style="margin-top:0;font-size:16px"><b>${esc(cl.nombre)}</b>${uno ? ' · ' + esc(nombrePack(r.pack)) : ''}</p>
+        ${r.packs.map(bloque).join('')}
+        <p style="margin:10px 0 0;font-size:16px" class="${claseSaldo(cl.saldo)}"><b>${textoSaldo(cl.saldo)}</b></p>`,
         `${deb ? `<button class="btn" id="atPago">${ico('caja')} Anotar una entrega</button>` : ''}<button class="btn pri" data-cerrar>Listo</button>`);
       const bp = $('#atPago', q); if (bp) bp.onclick = () => { q.cerrar(); cobrarUI(cl.id, luego); };
     } catch (e) { b.disabled = false; fallo(e); }
+  };
+  on('vtAte', () => {
+    if (vivos.length < 2) return atender($('#vtAte', m));
+    // (20/12) tiene más de un combo: tilda cuál usó hoy (o los dos)
+    const q = modal(`${ico('pack')} ¿Qué combo usó hoy?`, `<p class="chico muted" style="margin-top:0">Tildá uno o los dos si hoy le hiciste las dos zonas. Se descuenta una sesión de cada combo tildado.</p>
+      <div class="lista">${vivos.map(p => { const e = estadoPack(p); return `<label class="it" style="cursor:pointer"><input type="checkbox" data-uc="${p.id}" ${p === pk ? 'checked' : ''} style="width:22px;height:22px;margin-right:6px">
+        <div class="tx"><b>${esc(nombrePack(p))}</b><small>Sesión ${e.usadas + 1} de ${p.sesiones} · quedan ${e.quedan}${p.zona ? '' : ' · sin zona'}</small></div></label>`; }).join('')}</div>`,
+      `<button class="btn" data-cerrar>Cancelar</button><button class="btn acento" id="ucOk">${ico('check')} Atendida</button>`);
+    $('#ucOk', q).onclick = () => { const ids = $$('[data-uc]', q).filter(x => x.checked).map(x => +x.dataset.uc); if (!ids.length) return toast('Tildá al menos un combo', true); atender($('#ucOk', q), ids, () => q.cerrar()); };
   });
   on('vtConf', async () => { try { await estadoTurno(t.id, 'CONFIRMADO'); re(); } catch (e) { fallo(e); } });
   on('vtRes', async () => { try { await estadoTurno(t.id, 'RESERVADO'); re(); } catch (e) { fallo(e); } });

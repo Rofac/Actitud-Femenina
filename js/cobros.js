@@ -56,7 +56,8 @@ function cobrarAtencion(cid, luego, turno) {
   const c = DB.get('clientas', cid);
   const servs = serviciosActivos(), paquetes = DB.donde('paquetes', p => p.activo !== false);
   let lineas = [], refPack = 0;
-  const lineaServicio = sid => { const pk = packParaServicio(c.id, sid); return pk ? { tipo: 'SESION_PACK', pack_id: pk.id, servicio_id: sid, cant: 1 } : { tipo: 'SERVICIO', servicio_id: sid, cant: 1, precio: DB.get('servicios', sid)?.precio || 0 }; };
+  const lineaServicio = sid => { const usados = new Set(lineas.filter(l => l.tipo === 'SESION_PACK').map(l => l.pack_id));
+    const pk = packsVivos(c.id).find(p => p.servicio_id === sid && !usados.has(p.id)) || packParaServicio(c.id, sid); return pk ? { tipo: 'SESION_PACK', pack_id: pk.id, servicio_id: sid, cant: 1 } : { tipo: 'SERVICIO', servicio_id: sid, cant: 1, precio: DB.get('servicios', sid)?.precio || 0 }; };
   if (turno) lineas.push(lineaServicio(turno.servicio_id));
   const aFavor = Math.max(0, -(c.saldo || 0)), debe = Math.max(0, c.saldo || 0);
   const m = modal(`${ico('caja')} Cobrar`, `<div class="fila" style="margin-bottom:8px"><div class="av">${esc(iniciales(c.nombre))}</div><div class="sp"><b>${esc(c.nombre)}</b>
@@ -83,12 +84,16 @@ function cobrarAtencion(cid, luego, turno) {
       let nombre, extra = '';
       if (l.tipo === 'SESION_PACK') {
         if (l.pack_ref !== undefined) nombre = `${esc(DB.get('servicios', l.servicio_id)?.nombre || '')} <span class="pill info">sesión 1 del pack nuevo</span>`;
-        else { const p = DB.get('packs', l.pack_id), e = estadoPack(p); nombre = `${esc(DB.get('servicios', p.servicio_id)?.nombre || p.nombre)} <span class="pill info">pack: sesión ${e.usadas + 1} de ${p.sesiones}</span>`; }
+        else { const p = DB.get('packs', l.pack_id), e = estadoPack(p); nombre = `${esc(DB.get('servicios', p.servicio_id)?.nombre || p.nombre)}${p.zona ? ' · ' + esc(p.zona) : ''} <span class="pill info">pack: sesión ${e.usadas + 1} de ${p.sesiones}</span>`; }
         extra = `<button class="btn chico" data-cobrar="${i}">Cobrarla aparte</button>`;
+        // (20/12) si tiene más de un combo para ese servicio (ej. Abdomen y Piernas), elige de cuál es esta sesión
+        const otros = l.pack_ref === undefined ? packsVivos(c.id).filter(p => p.servicio_id === l.servicio_id) : [];
+        if (otros.length > 1) extra = `<select data-ps="${i}" style="min-height:34px;padding:4px 8px;margin-right:6px">${otros.map(p => `<option value="${p.id}" ${p.id === l.pack_id ? 'selected' : ''}>${esc(nombrePack(p))} (quedan ${estadoPack(p).quedan})</option>`).join('')}</select>` + extra;
       } else if (l.tipo === 'SERVICIO') {
         nombre = esc(DB.get('servicios', l.servicio_id)?.nombre || '');
         const pk = packParaServicio(c.id, l.servicio_id); if (pk) extra = `<button class="btn chico" data-usar="${i}">Usar su pack</button>`;
-      } else if (l.tipo === 'PACK') nombre = `${esc(DB.get('paquetes', l.paquete_id)?.nombre || '')} <span class="pill acento">pack nuevo</span>`;
+      } else if (l.tipo === 'PACK') { nombre = `${esc(DB.get('paquetes', l.paquete_id)?.nombre || '')} <span class="pill acento">pack nuevo</span>`;
+        extra = `<input data-pz="${i}" value="${esc(l.zona || '')}" placeholder="Zona del combo (ej. Abdomen, Piernas)" style="min-height:36px;padding:6px 8px;width:100%">`; }
       else nombre = `<input data-on="${i}" value="${esc(l.nombre || '')}" placeholder="¿Qué es?" style="min-height:36px;padding:6px 8px">`;
       return `<div class="prod-fila"><div class="tx"><b>${nombre}</b>${extra ? `<div style="margin-top:4px">${extra}</div>` : ''}</div>
         ${l.tipo === 'SESION_PACK' ? '<b class="num">$ 0</b>' : campoMonto(`data-lp="${i}" style="width:120px;text-align:right"`, l.precio)}<button class="ib" data-lx="${i}" title="Quitar">${ico('x')}</button></div>`;
@@ -141,6 +146,8 @@ function cobrarAtencion(cid, luego, turno) {
   m.addEventListener('input', e => {
     if (e.target.dataset.lp !== undefined) { lineas[+e.target.dataset.lp].precio = e.target.value; aplicarModo(); }
     else if (e.target.dataset.on !== undefined) lineas[+e.target.dataset.on].nombre = e.target.value;
+    else if (e.target.dataset.pz !== undefined) lineas[+e.target.dataset.pz].zona = e.target.value;
+    else if (e.target.dataset.ps !== undefined) { lineas[+e.target.dataset.ps].pack_id = +e.target.value; pintarL(); }
     else if (e.target.id === 'caD') aplicarModo();
     else resumen();
   });
@@ -153,7 +160,9 @@ function cobrarAtencion(cid, luego, turno) {
       const repetido = DB.donde('ventas', v => v.estado === 'ACTIVO' && v.clienta_id === c.id && v.fecha.slice(0, 10) === f && v.items.some(l => l.tipo !== 'PACK' && servHoy.has(l.servicio_id)))[0];
       if (repetido && !await confirmar(`A ${esc(c.nombre)} ya le cobraste <b>${esc(repetido.items.map(l => l.nombre).join(', '))}</b> ese día (a las ${repetido.fecha.slice(11, 16)}, ${money2(repetido.total)}).<br><br>¿Le cobrás otra vez?`, 'Sí, es otro', false)) { btn.disabled = false; return; }
       if (t > 0 && queda > Math.max(0, c.saldo || 0) + 0.009 && !await confirmar(`${pg ? `Paga ${money2(pg)} y queda` : 'No paga nada ahora: queda'} <b class="mal">debiendo ${money2(queda)}</b>.<br><br>¿Está bien? (si ya te pagó, tocá Cancelar y elegí "Paga ahora")`, 'Sí, queda debiendo', false)) { btn.disabled = false; return; }
-      const items = lineas.map(l => l.tipo === 'PACK' ? { tipo: 'PACK', paquete_id: l.paquete_id, precio: l.precio, ref: l.ref }
+      const sinZona = lineas.filter(l => l.tipo === 'PACK').length > 1 && lineas.some(l => l.tipo === 'PACK' && !String(l.zona || '').trim());
+      if (sinZona && !await confirmar('Estás vendiendo más de un combo y alguno no tiene <b>zona</b>.<br><br>Si les ponés la zona (ej. Abdomen, Piernas) después no se mezclan. ¿Seguís igual?', 'Seguir sin zona', false)) { btn.disabled = false; return; }
+      const items = lineas.map(l => l.tipo === 'PACK' ? { tipo: 'PACK', paquete_id: l.paquete_id, precio: l.precio, ref: l.ref, zona: l.zona || '' }
         : l.tipo === 'SESION_PACK' ? { tipo: 'SESION_PACK', pack_id: l.pack_id, pack_ref: l.pack_ref, servicio_id: l.servicio_id, cant: 1 }
         : l.tipo === 'SERVICIO' ? { tipo: 'SERVICIO', servicio_id: l.servicio_id, precio: l.precio, cant: 1 } : { tipo: 'OTRO', nombre: l.nombre, precio: l.precio, cant: 1 });
       const v = await registrarVenta({ clienta_id: c.id, turno_id: turno ? turno.id : null, items, descuento: $('#caD', m).value, pagos: modo === 'debe' ? [] : zp.pagos(), fecha: val('caF', m),
@@ -171,7 +180,7 @@ function textoVenta(v) {
     (v.descuento ? `\nDescuento: −${money2(v.descuento)}` : '') + `\n*Total: ${money2(v.total)}*\n` +
     (v.saldo_antes < -0.009 ? `Seña / a favor: ${money2(Math.min(-v.saldo_antes, v.total))}\n` : '') +
     (v.pagado ? `Pagó: ${v.pagos.map(p => `${p.medio} ${money2(p.monto)}`).join(' + ')}\n` : '') +
-    [...new Set(packs)].map(p => { const e = estadoPack(p); return `Pack ${p.nombre}: ${e.quedan === 1 ? 'te queda 1 sesión' : `te quedan ${e.quedan} sesiones`}${p.vence ? ' (vence ' + dmy(p.vence) + ')' : ''}\n`; }).join('') +
+    [...new Set(packs)].map(p => { const e = estadoPack(p); return `Pack ${nombrePack(p)}: ${e.quedan === 1 ? 'te queda 1 sesión' : `te quedan ${e.quedan} sesiones`}${p.vence ? ' (vence ' + dmy(p.vence) + ')' : ''}\n`; }).join('') +
     (Math.abs(queda) < 0.01 ? '' : queda > 0 ? `Saldo pendiente: ${money2(queda)}\n` : `Saldo a favor: ${money2(-queda)}\n`) + '¡Gracias! ✨';
 }
 function verVenta(id, luego, recien) {
